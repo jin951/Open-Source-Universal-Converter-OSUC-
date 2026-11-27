@@ -185,6 +185,7 @@ class OSUCApp(tk.Tk):
             pass
 
         self.selected_files: list[Path] = []
+        self.available_formats: list[str] = ALL_FORMATS
         self.output_dir: Optional[Path] = None
         self.last_input: Optional[Path] = None
         self.last_output: Optional[Path] = None
@@ -414,7 +415,7 @@ class OSUCApp(tk.Tk):
 
     def _show_format_menu(self) -> None:
         menu = tk.Menu(self, tearoff=0)
-        for fmt in ALL_FORMATS:
+        for fmt in self.available_formats:
             menu.add_command(label=fmt, command=lambda val=fmt: self._set_format(val))
         x = self.format_btn.winfo_rootx()
         y = self.format_btn.winfo_rooty() + self.format_btn.winfo_height()
@@ -437,6 +438,20 @@ class OSUCApp(tk.Tk):
                 self.files_lbl.config(text=f"Selected: {self.selected_files[0].name}")
             else:
                 self.files_lbl.config(text=f"Selected: {len(self.selected_files)} files")
+
+            # Filter target formats to match the selected file's category
+            cat = get_category(self.selected_files[0].suffix)
+            if cat == "image":
+                self.available_formats = sorted(IMAGE_FORMATS)
+            elif cat in {"audio", "video"}:
+                self.available_formats = sorted(AUDIO_FORMATS | VIDEO_FORMATS)
+            elif cat == "data":
+                self.available_formats = sorted(DATA_FORMATS)
+            else:
+                self.available_formats = ALL_FORMATS
+
+            if self.format_var.get() not in self.available_formats and self.available_formats:
+                self._set_format(self.available_formats[0])
 
     def _browse_dir(self) -> None:
         folder = filedialog.askdirectory(title="Select Output Folder")
