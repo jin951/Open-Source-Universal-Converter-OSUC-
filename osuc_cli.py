@@ -39,22 +39,44 @@ def get_category(ext: str) -> str:
     return "unknown"
 
 
+def _rembg_remove_pil(img):
+    """Remove background from a PIL Image using python `rembg` or fallback to `rembg` CLI."""
+    try:
+        from rembg import remove
+        return remove(img)
+    except ImportError:
+        rembg_bin = shutil.which("rembg")
+        if not rembg_bin:
+            raise RuntimeError(
+                "rembg is required for background removal. Install it with: pip install rembg"
+            )
+        import tempfile
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmpdir:
+            in_tmp = Path(tmpdir) / "in.png"
+            out_tmp = Path(tmpdir) / "out.png"
+            img.save(in_tmp, format="PNG")
+            proc = subprocess.run([rembg_bin, "i", str(in_tmp), str(out_tmp)], capture_output=True, text=True)
+            if proc.returncode != 0 or not out_tmp.exists():
+                raise RuntimeError(f"rembg CLI failed: {proc.stderr.strip()}")
+            with Image.open(out_tmp) as out_img:
+                return out_img.copy()
+
+
 def remove_background(input_path: Path, output_path: Optional[Path] = None) -> Path:
     """Remove background from an image locally using rembg."""
     try:
-        from rembg import remove
         from PIL import Image
     except ImportError as exc:
         raise RuntimeError(
-            "rembg and Pillow are required for background removal. "
-            "Install them with: pip install rembg pillow"
+            "Pillow is required for background removal. Install it with: pip install pillow"
         ) from exc
 
     if output_path is None:
         output_path = input_path.with_name(f"{input_path.stem}_nobg.png")
 
     with Image.open(input_path) as img:
-        result = remove(img)
+        result = _rembg_remove_pil(img)
         result.save(output_path)
 
     return output_path
@@ -107,13 +129,7 @@ def convert_image(
 
     with img:
         if remove_bg:
-            try:
-                from rembg import remove
-            except ImportError as exc:
-                raise RuntimeError(
-                    "rembg is required for --remove-bg. Install it with: pip install rembg"
-                ) from exc
-            img = remove(img)
+            img = _rembg_remove_pil(img)
 
         if target_ext == "svg":
             return _raster_to_svg(img, output_path)
