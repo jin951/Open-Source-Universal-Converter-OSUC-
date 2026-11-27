@@ -229,21 +229,24 @@ class OSUCApp(tk.Tk):
         )
         self.sub_lbl.pack(pady=(0, 18))
 
-        # File selection row
-        self.file_row = tk.Frame(self.card)
-        self.file_row.pack(fill="x", padx=28, pady=6)
-
-        self.files_lbl = tk.Label(self.file_row, text="No file selected", anchor="w", font=("Helvetica", 11))
-        self.files_lbl.pack(side="left", fill="x", expand=True)
-
-        self.browse_btn = RoundedButton(
-            self.file_row, text="Select File(s)", command=self._browse_files, width=130, height=34, radius=10, font=("Helvetica", 10, "bold")
+        # Sleek Upload / Drop Zone
+        self.upload_zone = RoundedButton(
+            self.card,
+            text="＋  Click to Upload File(s) from Computer",
+            command=self._browse_files,
+            width=520,
+            height=58,
+            radius=14,
+            font=("Helvetica", 11, "bold"),
         )
-        self.browse_btn.pack(side="right", padx=(10, 0))
+        self.upload_zone.pack(pady=(0, 8))
+
+        self.files_lbl = tk.Label(self.card, text="No file selected", anchor="center", font=("Helvetica", 10))
+        self.files_lbl.pack(fill="x", padx=28, pady=(0, 6))
 
         # Output folder row
         self.dir_row = tk.Frame(self.card)
-        self.dir_row.pack(fill="x", padx=28, pady=(2, 14))
+        self.dir_row.pack(fill="x", padx=28, pady=(2, 12))
 
         self.dir_lbl = tk.Label(self.dir_row, text="Output: Same folder as original", anchor="w", font=("Helvetica", 10))
         self.dir_lbl.pack(side="left", fill="x", expand=True)
@@ -378,7 +381,7 @@ class OSUCApp(tk.Tk):
         self.theme_btn.set_colors(c["bg"], c["pill_bg"], c["pill_hover"], c["fg"])
 
         self.card.configure(bg=c["card"])
-        for frame in (self.file_row, self.dir_row, self.opts_row, self.toggles_row):
+        for frame in (self.dir_row, self.opts_row, self.toggles_row):
             frame.configure(bg=c["card"])
 
         for lbl in (self.title_lbl, self.files_lbl, self.fmt_lbl):
@@ -390,10 +393,10 @@ class OSUCApp(tk.Tk):
             lbl.configure(bg=c["card"], fg=c["muted"])
 
         for chk in (self.rembg_chk, self.replace_chk):
-            chk.configure(bg=c["card"], fg=c["fg"], selectcolor=c["pill_bg"], activebackground=c["card"])
+            chk.configure(bg=c["card"], fg=c["fg"], selectcolor=c["pill_bg"], activebackground=c["card"], activeforeground=c["fg"])
 
         self.convert_btn.set_colors(c["card"], c["accent"], c["accent_hover"], c["accent_fg"])
-        for btn in (self.browse_btn, self.dir_btn, self.format_btn):
+        for btn in (self.upload_zone, self.dir_btn, self.format_btn):
             btn.set_colors(c["card"], c["pill_bg"], c["pill_hover"], c["fg"])
 
         w = max(self.bg_canvas.winfo_width(), 820)
