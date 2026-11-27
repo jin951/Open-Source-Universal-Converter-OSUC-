@@ -2,19 +2,25 @@
 """
 Open Source Universal Converter (OSUC) - CLI
 Offline, privacy-first file converter and background remover.
+
+Supports both natural syntax and flag syntax:
+  python3 osuc_cli.py image.png to jpeg
+  python3 osuc_cli.py image.png to out.webp --remove-bg
+  python3 osuc_cli.py image.png --to jpg -d ./converted --replace
 """
 
 import argparse
+import base64
 import csv
+import io
 import json
-import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import List, Optional
 
-IMAGE_FORMATS = {"png", "jpg", "jpeg", "webp", "bmp", "tiff", "tif", "gif", "ico", "pdf"}
+IMAGE_FORMATS = {"png", "jpg", "jpeg", "webp", "bmp", "tiff", "tif", "gif", "ico", "pdf", "svg"}
 AUDIO_FORMATS = {"mp3", "wav", "flac", "ogg", "aac", "m4a"}
 VIDEO_FORMATS = {"mp4", "mkv", "avi", "mov", "webm"}
 DATA_FORMATS = {"json", "csv", "txt", "md", "html"}
@@ -54,6 +60,22 @@ def remove_background(input_path: Path, output_path: Optional[Path] = None) -> P
     return output_path
 
 
+def _raster_to_svg(img, output_path: Path) -> Path:
+    """Embed a PIL Image into an offline SVG container."""
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    w, h = img.size
+    svg_content = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
+        f'viewBox="0 0 {w} {h}">\n'
+        f'  <image href="data:image/png;base64,{b64}" width="{w}" height="{h}"/>\n'
+        f"</svg>\n"
+    )
+    output_path.write_text(svg_content, encoding="utf-8")
+    return output_path
+
+
 def convert_image(
     input_path: Path,
     output_path: Path,
@@ -68,9 +90,22 @@ def convert_image(
             "Pillow is required for image conversion. Install it with: pip install pillow"
         ) from exc
 
+    src_ext = input_path.suffix.lower().lstrip(".")
     target_ext = output_path.suffix.lower().lstrip(".")
 
-    with Image.open(input_path) as img:
+    if src_ext == "svg" and target_ext != "svg":
+        try:
+            import cairosvg
+            png_bytes = cairosvg.svg2png(url=str(input_path))
+            img = Image.open(io.BytesIO(png_bytes))
+        except ImportError as exc:
+            raise RuntimeError(
+                "Converting FROM .svg requires cairosvg (`pip install cairosvg`)."
+            ) from exc
+    else:
+        img = Image.open(input_path)
+
+    with img:
         if remove_bg:
             try:
                 from rembg import remove
@@ -79,6 +114,9 @@ def convert_image(
                     "rembg is required for --remove-bg. Install it with: pip install rembg"
                 ) from exc
             img = remove(img)
+
+        if target_ext == "svg":
+            return _raster_to_svg(img, output_path)
 
         # Handle transparency when saving to formats that don't support alpha
         if target_ext in {"jpg", "jpeg", "bmp", "pdf"} and img.mode in {"RGBA", "LA", "P"}:
@@ -160,22 +198,35 @@ def convert_file(
     input_path: Path,
     target_format: Optional[str] = None,
     output_path: Optional[Path] = None,
+    output_dir: Optional[Path] = None,
     quality: int = 90,
     remove_bg: bool = False,
+    replace_original: bool = False,
 ) -> Path:
     """Universal offline file converter dispatcher."""
     if not input_path.exists():
         raise FileNotFoundError(f"Input file not found: {input_path}")
 
     if remove_bg and not target_format and not output_path:
-        return remove_background(input_path)
+        out = remove_background(input_path)
+        if output_dir:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            moved = output_dir / out.name
+            shutil.move(str(out), str(moved))
+            out = moved
+        if replace_original and out.resolve() != input_path.resolve():
+            input_path.unlink(missing_ok=True)
+        return out
 
     if output_path is None:
         if not target_format:
             raise ValueError("Either target_format or output_path must be provided.")
         ext = target_format.lower().lstrip(".")
-        suffix = "_nobg" if remove_bg else ""
-        output_path = input_path.with_name(f"{input_path.stem}{suffix}.{ext}")
+        suffix = "_nobg" if remove_bg and not replace_original else ""
+        base_dir = output_dir if output_dir else input_path.parent
+        output_path = base_dir / f"{input_path.stem}{suffix}.{ext}"
+    elif output_dir is not None:
+        output_path = output_dir / output_path.name
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -183,15 +234,20 @@ def convert_file(
     dst_cat = get_category(output_path.suffix)
 
     if src_cat == "image" and dst_cat == "image":
-        return convert_image(input_path, output_path, quality=quality, remove_bg=remove_bg)
-    if src_cat in {"audio", "video"} and dst_cat in {"audio", "video"}:
-        return convert_media(input_path, output_path)
-    if src_cat == "data" and dst_cat == "data":
-        return convert_data(input_path, output_path)
+        result = convert_image(input_path, output_path, quality=quality, remove_bg=remove_bg)
+    elif src_cat in {"audio", "video"} and dst_cat in {"audio", "video"}:
+        result = convert_media(input_path, output_path)
+    elif src_cat == "data" and dst_cat == "data":
+        result = convert_data(input_path, output_path)
+    else:
+        raise ValueError(
+            f"Cannot convert {input_path.suffix} ({src_cat}) to {output_path.suffix} ({dst_cat})."
+        )
 
-    raise ValueError(
-        f"Cannot convert {input_path.suffix} ({src_cat}) to {output_path.suffix} ({dst_cat})."
-    )
+    if replace_original and result.resolve() != input_path.resolve():
+        input_path.unlink(missing_ok=True)
+
+    return result
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -199,11 +255,17 @@ def build_parser() -> argparse.ArgumentParser:
         prog="osuc",
         description="Open Source Universal Converter (OSUC) - Offline file converter & background remover.",
     )
-    parser.add_argument("inputs", nargs="+", help="Input file(s) to convert.")
-    parser.add_argument("-t", "--to", dest="target_format", help="Target format (e.g. png, jpg, webp, mp3, mp4, csv).")
+    parser.add_argument(
+        "inputs",
+        nargs="+",
+        help="Input file(s), or natural syntax: `<input> to <format_or_output>`.",
+    )
+    parser.add_argument("-t", "--to", dest="target_format", help="Target format (e.g. png, jpg, svg, webp, mp3, mp4, csv).")
     parser.add_argument("-o", "--output", help="Explicit output file path (for single input).")
+    parser.add_argument("-d", "--output-dir", help="Directory to write converted output file(s).")
     parser.add_argument("-q", "--quality", type=int, default=90, help="Quality for lossy image formats (1-100, default: 90).")
     parser.add_argument("--remove-bg", action="store_true", help="Remove image background locally using rembg.")
+    parser.add_argument("--replace", action="store_true", help="Replace the original input file with the converted output.")
     return parser
 
 
@@ -211,15 +273,28 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.output and len(args.inputs) > 1:
+    # Support natural syntax: `osuc_cli.py /path/to/image.png to jpeg` or `to out.jpeg`
+    inputs = list(args.inputs)
+    if len(inputs) == 3 and inputs[1].lower() == "to":
+        src = inputs[0]
+        dst = inputs[2]
+        inputs = [src]
+        if "." in Path(dst).name and not dst.startswith("."):
+            args.output = dst
+        else:
+            args.target_format = dst.lstrip(".")
+
+    if args.output and len(inputs) > 1:
         print("Error: --output can only be used with a single input file.", file=sys.stderr)
         return 1
 
     if not args.target_format and not args.output and not args.remove_bg:
-        parser.error("Specify --to <format>, --output <path>, or --remove-bg.")
+        parser.error("Specify --to <format>, --output <path>, --remove-bg, or `<input> to <format>`.")
+
+    out_dir = Path(args.output_dir) if args.output_dir else None
 
     exit_code = 0
-    for item in args.inputs:
+    for item in inputs:
         in_path = Path(item)
         out_path = Path(args.output) if args.output else None
         try:
@@ -227,8 +302,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 in_path,
                 target_format=args.target_format,
                 output_path=out_path,
+                output_dir=out_dir,
                 quality=args.quality,
                 remove_bg=args.remove_bg,
+                replace_original=args.replace,
             )
             print(f"[OK] {in_path} -> {result}")
         except Exception as exc:
